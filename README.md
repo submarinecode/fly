@@ -7,7 +7,7 @@ The board uses [Departure Mono](https://departuremono.com/) by Helena Zhang, a p
 ## What it does
 
 - Live departing flights for a chosen airport: flight, airline, destination, scheduled and estimated times, gate, and status.
-- Times in the airport's local zone, plus UTC and Central Time clocks in the header. Leave-by times use your browser's timezone.
+- A single clock in the airport's local zone, labeled with that zone. UTC is optional and off by default (SET). Leave-by times use the airport's local zone.
 - Defaults to the closest airport from the browser's location, or you can search thousands of airports worldwide by code, city, or name. The last airport and settings are saved in the browser.
 - Driving time from your position to the terminal comes from the public [OSRM](https://project-osrm.org/) router, labeled as driving time and not including live traffic. If routing fails, the board says so and does not hide flights.
 - A configurable park / inside buffer (default 15 minutes) plus arrive-before times (default 2 hours domestic, 3 hours international). Leave-by is departure minus those minus the drive. Flights you cannot make are hidden by default, with a TOO LATE toggle to show them greyed out.
@@ -15,15 +15,13 @@ The board uses [Departure Mono](https://departuremono.com/) by Helena Zhang, a p
 
 ## Flight data
 
-Departures come from the [AirLabs Schedules API](https://airlabs.co/docs/schedules). The free plan needs no card, allows 1,000 queries a month, returns at most 50 flights, and looks about 10 hours ahead. This app caches responses for 5 minutes.
+Departures come from the [AirLabs Schedules API](https://airlabs.co/docs/schedules). The free plan allows 1,000 queries a month, returns at most 50 flights, and looks about 10 hours ahead.
 
-**To light up the board, add a free key:**
+Live results are cached for 30 minutes per airport (in-memory on a warm serverless instance, plus the CDN). AirLabs is called only when someone views an airport and that cache is stale. The status line shows remaining monthly queries (best-effort count for the current instance) and cache age. The browser refreshes the board every 30 minutes, not on a short poll.
 
-1. Sign up at [airlabs.co/signup](https://airlabs.co/signup).
-2. Copy the API key.
-3. In the Vercel project `fly` (team dengpilleds-projects), add `FLY_API_KEY` and redeploy or wait for the next refresh.
+If the remaining budget is down to 20 queries or fewer, the board falls back to labeled example data (or the last cached live board, if one is still in memory) and explains why. The EXAMPLE DATA banner appears only in that demo mode.
 
-Without the key, the board shows clearly labeled **EXAMPLE DATA / DEMO** rows generated from the current time for the selected airport. They are not live flights. The banner and status line say so. Leave-by, TOO LATE, and travel time still run against those rows. If `FLY_API_KEY` is added later, the board switches to AirLabs. `AIRLABS_API_KEY` is accepted as an alias.
+Without a key, the board also shows clearly labeled example rows. The key is stored as the Vercel env var `FLY_API_KEY` (or `AIRLABS_API_KEY`) and is never sent to the browser.
 
 ## Travel time
 
