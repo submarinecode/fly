@@ -611,11 +611,18 @@ function renderHeader() {
   $("#route-line").title = state.travel?.error || state.travel?.note || "";
   $("#btn-late").setAttribute("aria-pressed", String(state.settings.showLate));
   const banner = $("#demo-banner");
+  const on = Boolean(state.meta.demo);
   if (banner) {
-    const on = Boolean(state.meta.demo);
     banner.hidden = !on;
     banner.classList.toggle("is-on", on);
     document.body.classList.toggle("is-demo", on);
+  }
+  const live = $("#live-notice");
+  if (live) {
+    const text = !on && state.meta.notice ? state.meta.notice : "";
+    live.textContent = text;
+    live.hidden = !text;
+    live.classList.toggle("is-on", Boolean(text));
   }
   renderClocks();
 }
@@ -651,12 +658,18 @@ function renderBoard(animate = false) {
   const tz = state.airport.tz;
   const rows = [];
   let hidden = 0;
+  const anyMakeable = state.flights.some((f) => {
+    if (f.status === "cancelled" || f.status === "departed") return false;
+    const leave = leaveByFor(f);
+    return leave?.tooLate !== true;
+  });
+  const hideTooLate = state.settings.showLate ? false : anyMakeable;
   for (const f of state.flights) {
     const dest = f.destIata ? state.byIata.get(f.destIata) : null;
     const leave = f.status === "cancelled" ? null : leaveByFor(f);
     const departed = f.status === "departed";
     const tooLate = departed || leave?.tooLate === true;
-    if (tooLate && !state.settings.showLate) {
+    if (tooLate && hideTooLate) {
       hidden += 1;
       continue;
     }

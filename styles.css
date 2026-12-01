@@ -261,6 +261,21 @@ input:focus-visible {
 .demo-banner.is-on {
   display: block;
 }
+.live-notice {
+  display: none;
+  margin: 12px calc(0px - var(--pad)) -10px;
+  background: #16170f;
+  border-top: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line-2);
+  color: var(--ink-dim);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-align: center;
+  padding: 8px var(--pad);
+}
+.live-notice.is-on {
+  display: block;
+}
 
 
 .board {

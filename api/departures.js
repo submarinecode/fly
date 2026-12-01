@@ -409,25 +409,33 @@ export default async function handler(req, res) {
         const key = `${mapped.flight}|${mapped.scheduled || ""}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        if (isUseful(mapped, now)) flights.push(mapped);
+        flights.push(mapped);
       }
       const upcoming = flights.filter((f) => departMillis(f) >= now).length;
       if (!hasMore || upcoming >= 15) break;
     }
 
     flights.sort((a, b) => departMillis(a) - departMillis(b));
+    const upcoming = flights.filter((f) => departMillis(f) >= now);
+    const recent = flights.filter((f) => isUseful(f, now));
+    let shown = recent.length ? recent : flights.slice(-30);
+    let notice = null;
+    if (!upcoming.length) {
+      shown = flights.slice(-30);
+      notice = "AirLabs did not return upcoming departures in this window — the free 50-result feed was already in the air or landed. Showing the most recent live flights, not example data.";
+    }
     const storedAt = Date.now();
     const payload = {
       source: "AirLabs",
       demo: false,
       fetched: new Date(storedAt).toISOString(),
       airport: iata,
-      flights,
+      flights: shown,
       truncated: hasMore,
-      horizon: "AirLabs looks about 10 hours ahead. Already-departed flights older than 45 minutes are omitted. At most three pages are fetched, then cached for 60 minutes.",
-      count: flights.length,
+      horizon: "AirLabs looks about 10 hours ahead. At most three pages are fetched, then cached for 60 minutes.",
+      count: shown.length,
       pages,
-      notice: null,
+      notice,
     };
     flightCache.set(iata, { payload, storedAt });
     return json(res, 200, decorate(payload, { cached: false, storedAt }), CACHE_TTL_SEC);
