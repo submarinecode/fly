@@ -412,9 +412,9 @@ export default async function handler(req, res) {
         flights.push(mapped);
       }
       const upcoming = flights.filter((f) => departMillis(f) >= now).length;
-      if (!hasMore || upcoming >= 15) break;
-      // The free feed often has no scheduled-future rows; don't spend another query.
-      if (upcoming === 0) break;
+      // Only spend extra pages when the first page had no upcoming flights.
+      // At most 2 additional queries (3 total) while has_more is true.
+      if (!hasMore || upcoming > 0 || pages >= MAX_PAGES) break;
     }
 
     flights.sort((a, b) => departMillis(a) - departMillis(b));

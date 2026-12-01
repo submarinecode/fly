@@ -658,18 +658,12 @@ function renderBoard(animate = false) {
   const tz = state.airport.tz;
   const rows = [];
   let hidden = 0;
-  const anyMakeable = state.flights.some((f) => {
-    if (f.status === "cancelled" || f.status === "departed") return false;
-    const leave = leaveByFor(f);
-    return leave?.tooLate !== true;
-  });
-  const hideTooLate = state.settings.showLate ? false : anyMakeable;
   for (const f of state.flights) {
     const dest = f.destIata ? state.byIata.get(f.destIata) : null;
     const leave = f.status === "cancelled" ? null : leaveByFor(f);
     const departed = f.status === "departed";
     const tooLate = departed || leave?.tooLate === true;
-    if (tooLate && hideTooLate) {
+    if (tooLate && !state.settings.showLate) {
       hidden += 1;
       continue;
     }
