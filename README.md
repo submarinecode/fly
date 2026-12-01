@@ -23,7 +23,7 @@ Departures come from the [AirLabs Schedules API](https://airlabs.co/docs/schedul
 2. Copy the API key.
 3. In the Vercel project `fly` (team dengpilleds-projects), add `FLY_API_KEY` and redeploy or wait for the next refresh.
 
-Without the key, the site still loads — airport search, clocks, location, and routing all work — but the board shows a setup message instead of inventing flights. `AIRLABS_API_KEY` is accepted as an alias.
+Without the key, the board shows clearly labeled **EXAMPLE DATA / DEMO** rows generated from the current time for the selected airport. They are not live flights. The banner and status line say so. Leave-by, TOO LATE, and travel time still run against those rows. If `FLY_API_KEY` is added later, the board switches to AirLabs. `AIRLABS_API_KEY` is accepted as an alias.
 
 ## Travel time
 
