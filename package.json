@@ -1,0 +1,6 @@
+{
+  "name": "fly",
+  "private": true,
+  "type": "module",
+  "description": "Jason Bourne-style live airport departures board"
+}
