@@ -6,6 +6,8 @@
 // plus CDN). A 30-minute TTL would exceed the 1,000-query month if the board
 // stays open. AirLabs is called only on a cache miss for an airport someone views.
 
+import { readFileSync } from "node:fs";
+
 const KEY = process.env.FLY_API_KEY || process.env.AIRLABS_API_KEY || "";
 const IATA = /^[A-Z]{3}$/;
 
@@ -231,12 +233,12 @@ function json(res, status, body, cacheSeconds) {
   res.end(payload);
 }
 
-function mapRow(row) {
+function mapRow(row, timeZone) {
   const flight = String(row.flight_iata || `${row.airline_iata || ""}${row.flight_number || ""}` || "").toUpperCase().trim();
   if (!flight) return null;
-  const scheduled = toIso(row.dep_time_ts, row.dep_time_utc);
-  const estimated = toIso(row.dep_estimated_ts, row.dep_estimated_utc);
-  const actual = toIso(row.dep_actual_ts, row.dep_actual_utc);
+  const scheduled = toIso(row.dep_time_ts, row.dep_time_utc, row.dep_time, timeZone);
+  const estimated = toIso(row.dep_estimated_ts, row.dep_estimated_utc, row.dep_estimated, timeZone);
+  const actual = toIso(row.dep_actual_ts, row.dep_actual_utc, row.dep_actual, timeZone);
   return {
     flight,
     airlineIata: String(row.airline_iata || "").toUpperCase() || null,
@@ -312,7 +314,7 @@ function airLabsError(r, body) {
   return null;
 }
 
-function toIso(ts, utcString) {
+function toIso(ts, utcString, localString, timeZone) {
   if (ts != null && ts !== "" && Number.isFinite(Number(ts))) {
     const n = Number(ts);
     const ms = n < 1e12 ? n * 1000 : n;
@@ -324,7 +326,73 @@ function toIso(ts, utcString) {
     const d = new Date(raw.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw.replace(" ", "T") + "Z");
     if (!Number.isNaN(d.getTime())) return d.toISOString();
   }
-  return null;
+  return localToIso(localString, timeZone);
+}
+
+// AirLabs free plan advertises dep_time (airport-local) but not dep_time_ts / dep_time_utc.
+// Upcoming "scheduled" rows may only have the local string; without this they sort to 1970 and get dropped.
+function localToIso(local, timeZone) {
+  if (!local || !timeZone) return null;
+  const m = String(local).trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6] || 0);
+  const target = Date.UTC(year, month - 1, day, hour, minute, second);
+  let utc = target;
+  for (let i = 0; i < 3; i += 1) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).formatToParts(new Date(utc));
+    const get = (type) => Number(parts.find((p) => p.type === type)?.value);
+    let wallHour = get("hour");
+    if (wallHour === 24) wallHour = 0;
+    const wall = Date.UTC(get("year"), get("month") - 1, get("day"), wallHour, get("minute"), get("second"));
+    utc += target - wall;
+  }
+  const d = new Date(utc);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function validTimeZone(tz) {
+  if (!tz) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: String(tz) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let tzByIata = null;
+function loadTzMap() {
+  if (tzByIata) return tzByIata;
+  tzByIata = new Map();
+  try {
+    const url = new URL("../lib/airports.json", import.meta.url);
+    const rows = JSON.parse(readFileSync(url, "utf8"));
+    for (const row of rows) {
+      if (row?.[0] && row?.[7]) tzByIata.set(String(row[0]).toUpperCase(), String(row[7]));
+    }
+  } catch {
+    tzByIata = new Map();
+  }
+  return tzByIata;
+}
+
+function resolveTimeZone(iata, queryTz) {
+  if (validTimeZone(queryTz)) return String(queryTz).trim();
+  return loadTzMap().get(String(iata || "").toUpperCase()) || null;
 }
 
 function mapStatus(row, scheduledIso, estimatedIso) {
@@ -360,6 +428,7 @@ export default async function handler(req, res) {
   }
 
   const originCc = String(req.query?.cc || "").trim().toUpperCase();
+  const timeZone = resolveTimeZone(iata, req.query?.tz);
   const hit = flightCache.get(iata);
   const hitFresh = hit && Date.now() - hit.storedAt < CACHE_TTL_SEC * 1000;
 
@@ -388,6 +457,7 @@ export default async function handler(req, res) {
   try {
     const seen = new Set();
     const flights = [];
+    const pageSizes = [];
     let hasMore = false;
     let pages = 0;
     const now = Date.now();
@@ -402,11 +472,12 @@ export default async function handler(req, res) {
         return json(res, err.status, err.body, err.cache);
       }
       const rows = Array.isArray(body?.response) ? body.response : [];
+      pageSizes.push(rows.length);
       hasMore = Boolean(body?.request?.has_more);
       for (const row of rows) {
-        const mapped = mapRow(row);
+        const mapped = mapRow(row, timeZone);
         if (!mapped) continue;
-        const key = `${mapped.flight}|${mapped.scheduled || ""}`;
+        const key = `${mapped.flight}|${mapped.scheduled || mapped.scheduledLocal || ""}`;
         if (seen.has(key)) continue;
         seen.add(key);
         flights.push(mapped);
@@ -437,6 +508,9 @@ export default async function handler(req, res) {
       horizon: "AirLabs looks about 10 hours ahead. At most three pages are fetched, then cached for 60 minutes.",
       count: shown.length,
       pages,
+      pageSizes,
+      collected: flights.length,
+      missingTime: flights.filter((f) => !departMillis(f)).length,
       notice,
     };
     flightCache.set(iata, { payload, storedAt });

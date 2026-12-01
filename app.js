@@ -323,7 +323,8 @@ async function loadFlights() {
   renderFooter();
   try {
     const cc = state.airport.cc ? `&cc=${encodeURIComponent(state.airport.cc)}` : "";
-    const r = await fetch(`/api/departures?iata=${encodeURIComponent(iata)}${cc}`);
+    const tz = state.airport.tz ? `&tz=${encodeURIComponent(state.airport.tz)}` : "";
+    const r = await fetch(`/api/departures?iata=${encodeURIComponent(iata)}${cc}${tz}`);
     const body = await r.json().catch(() => ({}));
     if (state.airport?.iata !== iata) return;
     if (!r.ok) {
