@@ -3,6 +3,8 @@
   "headers": [
     { "source": "/api/departures", "headers": [
       { "key": "Cache-Control", "value": "public, s-maxage=3600, stale-while-revalidate=3600" },
+      { "key": "CDN-Cache-Control", "value": "public, s-maxage=3600, stale-while-revalidate=3600" },
+      { "key": "Vercel-CDN-Cache-Control", "value": "public, s-maxage=3600, stale-while-revalidate=3600" },
       { "key": "X-Content-Type-Options", "value": "nosniff" },
       { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
     ] },

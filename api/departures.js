@@ -222,12 +222,12 @@ function json(res, status, body, cacheSeconds) {
   const payload = JSON.stringify(body);
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader(
-    "Cache-Control",
-    status === 200
-      ? `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${Math.max(cacheSeconds, 60)}`
-      : "public, s-maxage=30, must-revalidate",
-  );
+  const cache = status === 200
+    ? `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${Math.max(cacheSeconds, 60)}`
+    : "public, s-maxage=30, must-revalidate";
+  res.setHeader("Cache-Control", cache);
+  res.setHeader("CDN-Cache-Control", cache);
+  res.setHeader("Vercel-CDN-Cache-Control", cache);
   res.end(payload);
 }
 
@@ -413,6 +413,8 @@ export default async function handler(req, res) {
       }
       const upcoming = flights.filter((f) => departMillis(f) >= now).length;
       if (!hasMore || upcoming >= 15) break;
+      // The free feed often has no scheduled-future rows; don't spend another query.
+      if (upcoming === 0) break;
     }
 
     flights.sort((a, b) => departMillis(a) - departMillis(b));
