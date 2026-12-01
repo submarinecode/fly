@@ -5,6 +5,7 @@ const DEFAULTS = {
   domMin: 120,
   intlMin: 180,
   showLate: false,
+  showUtc: false,
 };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,7 +19,7 @@ const state = {
   origin: null, // { lat, lon, label, source }
   travel: null, // { available, durationSec, distanceM, error, source }
   flights: [],
-  meta: { source: null, fetched: null, truncated: false, error: null, code: null, setup: null, horizon: null, demo: false, notice: null },
+  meta: { source: null, fetched: null, truncated: false, error: null, code: null, setup: null, horizon: null, demo: false, notice: null, quota: null, cachedAt: null, cacheTtlSec: null, cached: false },
   settings: { ...DEFAULTS },
   loading: { airports: true, flights: false, travel: false, geo: false },
   tick: 0,
@@ -38,6 +39,7 @@ function loadStore() {
       domMin: clampNum(s.domMin, 0, 360, DEFAULTS.domMin),
       intlMin: clampNum(s.intlMin, 0, 480, DEFAULTS.intlMin),
       showLate: Boolean(s.showLate),
+      showUtc: Boolean(s.showUtc),
     };
   } catch {
     /* ignore broken storage */
@@ -336,12 +338,16 @@ async function loadFlights() {
         horizon: null,
         demo: false,
         notice: null,
+        quota: body.quota || null,
+        cachedAt: null,
+        cacheTtlSec: null,
+        cached: false,
       };
     } else {
       state.flights = Array.isArray(body.flights) ? body.flights : [];
       state.meta = {
         source: body.source || "AirLabs",
-        fetched: body.fetched || new Date().toISOString(),
+        fetched: body.fetched || body.cachedAt || new Date().toISOString(),
         truncated: Boolean(body.truncated),
         error: null,
         code: null,
@@ -349,6 +355,10 @@ async function loadFlights() {
         horizon: body.horizon || null,
         demo: Boolean(body.demo) || String(body.source || "").toLowerCase() === "demo",
         notice: body.notice || null,
+        quota: body.quota || null,
+        cachedAt: body.cachedAt || body.fetched || null,
+        cacheTtlSec: body.cacheTtlSec || null,
+        cached: Boolean(body.cached),
       };
     }
   } catch (e) {
@@ -363,6 +373,10 @@ async function loadFlights() {
       horizon: null,
       demo: false,
       notice: null,
+      quota: null,
+      cachedAt: null,
+      cacheTtlSec: null,
+      cached: false,
     };
   } finally {
     state.loading.flights = false;
@@ -519,6 +533,7 @@ function fillSettings() {
   $("#set-dom").value = state.settings.domMin;
   $("#set-intl").value = state.settings.intlMin;
   $("#set-late").checked = state.settings.showLate;
+  $("#set-utc").checked = state.settings.showUtc;
 }
 
 function applySettingsFromForm() {
@@ -526,6 +541,7 @@ function applySettingsFromForm() {
   state.settings.domMin = clampNum($("#set-dom").value, 0, 360, DEFAULTS.domMin);
   state.settings.intlMin = clampNum($("#set-intl").value, 0, 480, DEFAULTS.intlMin);
   state.settings.showLate = $("#set-late").checked;
+  state.settings.showUtc = $("#set-utc").checked;
   saveStore();
   $("#btn-late").setAttribute("aria-pressed", String(state.settings.showLate));
   renderHeader();
@@ -563,12 +579,13 @@ function renderAirportResults(q) {
 
 function renderClocks() {
   const now = new Date();
-  $("#clk-utc").textContent = formatTime(now, "UTC", true);
   const tz = state.airport?.tz || "UTC";
   $("#clk-apt").textContent = formatTime(now, tz, true);
-  $("#clk-apt-lab").textContent = `LOCAL ${tzAbbr(now, tz)}`;
-  $("#clk-ct").textContent = formatTime(now, CT_TZ, true);
-  $("#clk-ct-lab").textContent = tzAbbr(now, CT_TZ);
+  $("#clk-apt-lab").textContent = tzAbbr(now, tz);
+  const utcWrap = $("#clock-utc");
+  const showUtc = Boolean(state.settings.showUtc);
+  if (utcWrap) utcWrap.hidden = !showUtc;
+  if (showUtc) $("#clk-utc").textContent = formatTime(now, "UTC", true);
 }
 
 function renderHeader() {
@@ -632,7 +649,6 @@ function renderBoard(animate = false) {
   }
 
   const tz = state.airport.tz;
-  const leaveTz = Intl.DateTimeFormat().resolvedOptions().timeZone || CT_TZ;
   const rows = [];
   let hidden = 0;
   for (const f of state.flights) {
@@ -655,11 +671,11 @@ function renderBoard(animate = false) {
     } else if (leave && leave.hasTravel) {
       const miss = leave.tooLate;
       leaveHtml = `<span class="c-leave${miss ? " miss" : ""}"><strong>${flapHtml(
-        formatTime(leave.at, leaveTz),
+        formatTime(leave.at, tz),
         5,
-      )}</strong>${miss ? "TOO LATE" : `LOCAL ${tzAbbr(leave.at, leaveTz)}`}</span>`;
+      )}</strong>${miss ? "TOO LATE" : ""}</span>`;
     } else if (leave && !leave.hasTravel) {
-      leaveHtml = `<span class="c-leave"><strong>${formatTime(leave.at, leaveTz)}</strong>EXCL. DRIVE</span>`;
+      leaveHtml = `<span class="c-leave"><strong>${formatTime(leave.at, tz)}</strong>EXCL. DRIVE</span>`;
     } else {
       leaveHtml = `<span class="c-leave">LEAVE BY —</span>`;
     }
@@ -691,13 +707,22 @@ function renderBoard(animate = false) {
   box.dataset.hidden = String(hidden);
 }
 
+function cacheAgeLabel() {
+  const at = state.meta.cachedAt || state.meta.fetched;
+  if (!at) return null;
+  const sec = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 1000));
+  if (!Number.isFinite(sec)) return null;
+  if (sec < 60) return `CACHE ${sec}S`;
+  const m = Math.floor(sec / 60);
+  return `CACHE ${m}M`;
+}
+
 function renderFooter() {
   const bits = [];
   if (state.meta.demo) bits.push("SRC DEMO");
   else bits.push(state.meta.source ? `SRC ${state.meta.source.toUpperCase()}` : "SRC —");
   if (state.meta.demo) bits.push("EXAMPLE DATA");
   if (state.loading.flights) bits.push("REFRESHING BOARD");
-  else if (state.meta.fetched) bits.push(`FETCH ${formatTime(new Date(state.meta.fetched), "UTC", false)}Z`);
   if (state.meta.truncated) bits.push("TRUNCATED 50 / FREE TIER");
   if (state.travel?.available) bits.push("RTE OSRM DRIVING");
   else bits.push("RTE OFF");
@@ -706,8 +731,14 @@ function renderFooter() {
   if (visible) bits.push(`${visible} SHOWN`);
   if (hidden) bits.push(`${hidden} TOO LATE HIDDEN`);
   if (state.meta.error) bits.push("ERR");
-  bits.push(state.meta.demo ? "CACHE 1M" : "CACHE 5M");
+  const age = cacheAgeLabel();
+  if (age) bits.push(age);
+  const q = state.meta.quota;
+  if (q && Number.isFinite(q.remaining) && Number.isFinite(q.limit)) {
+    bits.push(`QRY ${q.remaining}/${q.limit}`);
+  }
   $("#footer-msg").textContent = bits.join("  ·  ");
+  $("#footer-msg").title = state.meta.notice || "";
 }
 
 function bind() {
@@ -764,12 +795,13 @@ async function init() {
   renderFooter();
   window.setInterval(() => {
     renderClocks();
+    renderFooter();
     state.tick += 1;
     if (state.tick % 15 === 0) renderBoard(false);
   }, 1000);
   window.setInterval(() => {
     if (state.airport) loadFlights();
-  }, 5 * 60 * 1000);
+  }, 30 * 60 * 1000);
 
   try {
     await loadDataFiles();

@@ -108,12 +108,14 @@ body {
 
 .clocks {
   display: flex;
-  gap: 18px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
   font-size: 11px;
   color: var(--ink-dim);
   text-align: right;
 }
-.clock { min-width: 7.5em; }
+.clock { min-width: 0; }
 .clock-lab {
   display: block;
   letter-spacing: 0.18em;
@@ -122,9 +124,18 @@ body {
 .clock-val {
   display: block;
   color: var(--ink);
-  font-size: 22px;
+  font-size: 33px;
   letter-spacing: 0.04em;
   margin-top: 2px;
+  line-height: 1;
+}
+.clock-utc {
+  margin-top: 6px;
+}
+.clock-utc .clock-val {
+  font-size: 11px;
+  color: var(--ink-dim);
+  letter-spacing: 0.12em;
 }
 
 .ident {
@@ -600,7 +611,7 @@ input:focus-visible {
 
 @media (max-width: 640px) {
   .mast-row { flex-direction: column; gap: 10px; }
-  .clocks { width: 100%; justify-content: space-between; text-align: left; }
+  .clocks { width: 100%; align-items: flex-start; text-align: left; }
   .ident { flex-direction: column; align-items: flex-start; }
   .coords { text-align: left; }
   .toolbar { flex-direction: column; align-items: stretch; }

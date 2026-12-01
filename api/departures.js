@@ -1,8 +1,9 @@
 // AirLabs Schedules API (free plan: 1,000 queries/month, 50 results,
 // about 10 hours ahead). Key is FLY_API_KEY or AIRLABS_API_KEY.
-// When no key is set, return clearly labeled EXAMPLE / DEMO rows so the
-// board can be used. Never present those rows as live data.
-// Cache live responses for 5 minutes to protect quota; demo for 60 seconds.
+// When no key is set, or the 1,000-query monthly budget is nearly gone,
+// return clearly labeled EXAMPLE / DEMO rows. Never present those as live.
+// Live AirLabs results are cached 30 minutes per airport (in-memory best-effort
+// plus CDN). AirLabs is called only on a cache miss for an airport someone views.
 
 const KEY = process.env.FLY_API_KEY || process.env.AIRLABS_API_KEY || "";
 const IATA = /^[A-Z]{3}$/;
@@ -153,6 +154,68 @@ function demoFlights(originIata, originCc) {
 }
 
 
+
+const CACHE_TTL_SEC = 30 * 60;
+const QUOTA_LIMIT = 1000;
+const QUOTA_RESERVE = 20;
+
+// Best-effort per serverless isolate. No Upstash/KV is attached to this project.
+const flightCache = new Map();
+let quotaState = { month: null, used: 0 };
+
+function calendarMonthUtc() {
+  return new Date().toISOString().slice(0, 7);
+}
+
+function getQuota() {
+  const month = calendarMonthUtc();
+  if (quotaState.month !== month) quotaState = { month, used: 0 };
+  return {
+    limit: QUOTA_LIMIT,
+    used: quotaState.used,
+    remaining: Math.max(0, QUOTA_LIMIT - quotaState.used),
+    month,
+    persisted: false,
+  };
+}
+
+function recordQuery() {
+  getQuota();
+  quotaState.used += 1;
+  return getQuota();
+}
+
+function decorate(payload, { cached = false, storedAt } = {}) {
+  const now = Date.now();
+  const at = storedAt || now;
+  return {
+    ...payload,
+    quota: getQuota(),
+    cached,
+    cachedAt: new Date(at).toISOString(),
+    cacheTtlSec: CACHE_TTL_SEC,
+  };
+}
+
+function remainingCacheSec(storedAt) {
+  return Math.max(0, CACHE_TTL_SEC - Math.round((Date.now() - storedAt) / 1000));
+}
+
+function demoPayload(iata, originCc, notice) {
+  const flights = demoFlights(iata, originCc);
+  return {
+    source: "Demo",
+    demo: true,
+    fetched: new Date().toISOString(),
+    airport: iata,
+    flights,
+    truncated: false,
+    count: flights.length,
+    notice: notice || "Example departures only. These are not live flights.",
+    horizon: "Demo rows are generated from the current time for the selected airport.",
+  };
+}
+
 function json(res, status, body, cacheSeconds) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader(
@@ -211,25 +274,30 @@ export default async function handler(req, res) {
     return json(res, 400, { error: "Pass a 3-letter IATA airport code as ?iata=MSP", code: "BAD_IATA" }, 0);
   }
 
+  const originCc = String(req.query?.cc || "").trim().toUpperCase();
+  const hit = flightCache.get(iata);
+  const hitFresh = hit && Date.now() - hit.storedAt < CACHE_TTL_SEC * 1000;
+
+  if (hitFresh && !hit.payload.demo) {
+    return json(res, 200, decorate(hit.payload, { cached: true, storedAt: hit.storedAt }), remainingCacheSec(hit.storedAt));
+  }
+
   if (!KEY) {
-    const originCc = String(req.query?.cc || "").trim().toUpperCase();
-    const flights = demoFlights(iata, originCc);
-    return json(
-      res,
-      200,
-      {
-        source: "Demo",
-        demo: true,
-        fetched: new Date().toISOString(),
-        airport: iata,
-        flights,
-        truncated: false,
-        count: flights.length,
-        notice: "Example departures only. These are not live flights.",
-        horizon: "Demo rows are generated from the current time for the selected airport.",
-      },
-      60,
-    );
+    return json(res, 200, decorate(demoPayload(iata, originCc)), 60);
+  }
+
+  if (getQuota().remaining <= QUOTA_RESERVE) {
+    if (hit && !hit.payload.demo) {
+      const q = getQuota();
+      const payload = {
+        ...hit.payload,
+        notice: `AirLabs monthly budget is nearly used (${q.used} of ${q.limit} queries). Showing the last cached live board.`,
+      };
+      return json(res, 200, decorate(payload, { cached: true, storedAt: hit.storedAt }), remainingCacheSec(hit.storedAt) || 60);
+    }
+    const q = getQuota();
+    const notice = `AirLabs monthly budget is nearly used (${q.used} of ${q.limit} queries). Showing example data until the quota month resets.`;
+    return json(res, 200, decorate(demoPayload(iata, originCc, notice)), 60);
   }
 
   const url = new URL("https://airlabs.co/api/v9/schedules");
@@ -311,21 +379,21 @@ export default async function handler(req, res) {
     });
 
     const hasMore = Boolean(body?.request?.has_more);
-    return json(
-      res,
-      200,
-      {
-        source: "AirLabs",
-        demo: false,
-        fetched: new Date().toISOString(),
-        airport: iata,
-        flights,
-        truncated: hasMore || rows.length >= 50,
-        horizon: "AirLabs returns about the next 10 hours, 50 flights on the free plan.",
-        count: flights.length,
-      },
-      300,
-    );
+    recordQuery();
+    const storedAt = Date.now();
+    const payload = {
+      source: "AirLabs",
+      demo: false,
+      fetched: new Date(storedAt).toISOString(),
+      airport: iata,
+      flights,
+      truncated: hasMore || rows.length >= 50,
+      horizon: "AirLabs returns about the next 10 hours, 50 flights on the free plan.",
+      count: flights.length,
+      notice: null,
+    };
+    flightCache.set(iata, { payload, storedAt });
+    return json(res, 200, decorate(payload, { cached: false, storedAt }), CACHE_TTL_SEC);
   } catch (e) {
     const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
     return json(

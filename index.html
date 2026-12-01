@@ -19,18 +19,14 @@
         <span class="brand-mark">FLY</span>
         <span class="brand-sub">DEPARTURES</span>
       </div>
-      <div class="clocks" aria-label="Clocks">
-        <div class="clock" data-clock="utc">
-          <span class="clock-lab">UTC</span>
-          <span class="clock-val" id="clk-utc">--:--:--</span>
-        </div>
+      <div class="clocks" aria-label="Airport local time">
         <div class="clock" data-clock="local">
           <span class="clock-lab" id="clk-apt-lab">LOCAL</span>
           <span class="clock-val" id="clk-apt">--:--:--</span>
         </div>
-        <div class="clock" data-clock="ct">
-          <span class="clock-lab" id="clk-ct-lab">CT</span>
-          <span class="clock-val" id="clk-ct">--:--:--</span>
+        <div class="clock clock-utc" id="clock-utc" hidden>
+          <span class="clock-lab">UTC</span>
+          <span class="clock-val" id="clk-utc">--:--:--</span>
         </div>
       </div>
     </div>
@@ -133,6 +129,10 @@
       <label class="check">
         <input id="set-late" type="checkbox">
         <span>SHOW FLIGHTS I CANNOT MAKE (GREYED)</span>
+      </label>
+      <label class="check">
+        <input id="set-utc" type="checkbox">
+        <span>SHOW UTC CLOCK</span>
       </label>
       <div class="btn-row">
         <button type="button" class="tool" id="btn-reset">RESET DEFAULTS</button>
