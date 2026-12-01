@@ -607,16 +607,36 @@ input:focus-visible {
   .tools { justify-content: flex-start; }
   .apt-name { max-width: 80vw; }
   .status-line { white-space: normal; }
-  .board-head, .row {
-    grid-template-columns: 4.6em minmax(0, 1fr) 7.2em;
+  .board-head { display: none; }
+  .row {
+    display: grid;
+    grid-template-columns: 5.4em 1fr;
     grid-template-areas:
-      "time dest status"
-      "est  dest status"
-      "gate leave leave";
+      "time status"
+      "est  status"
+      "flight flight"
+      "dest dest"
+      "gate leave";
+    gap: 4px 12px;
+    align-items: start;
+    padding: 14px 4px 16px;
+  }
+  .c-time { grid-area: time; }
+  .c-est { grid-area: est; }
+  .row .c-flight {
+    grid-area: flight;
+    font-size: 22px;
+    color: var(--ink);
+    margin: 4px 0 0;
+    justify-self: start;
+  }
+  .row .c-dest {
+    grid-area: dest;
+    padding-top: 0;
   }
   .c-gate { grid-area: gate; font-size: 11px; letter-spacing: 0.1em; }
-  .c-leave { grid-area: leave; }
-  .board-head .c-gate { display: none; }
+  .c-leave { grid-area: leave; justify-self: end; text-align: right; }
+  .c-status { grid-area: status; justify-self: end; }
 }
 
 @media (max-width: 900px) {
