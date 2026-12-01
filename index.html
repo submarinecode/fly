@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c0d0a">
+  <meta name="description" content="Live airport departures board. Split-flap display, travel time to the gate included.">
+  <title>FLY — Departures</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%230c0d0a' width='32' height='32'/%3E%3Crect fill='%23141410' x='3' y='8' width='26' height='16' rx='1'/%3E%3Cpath stroke='%23202018' stroke-width='1' d='M3 16h26'/%3E%3Ctext x='16' y='20' text-anchor='middle' font-family='monospace' font-size='11' fill='%23e0a83a'%3EFLY%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+  <div class="scan" aria-hidden="true"></div>
+  <a class="skip" href="#board">Skip to board</a>
+
+  <header class="mast">
+    <div class="mast-row">
+      <div class="brand">
+        <span class="brand-mark">FLY</span>
+        <span class="brand-sub">DEPARTURES</span>
+      </div>
+      <div class="clocks" aria-label="Clocks">
+        <div class="clock" data-clock="utc">
+          <span class="clock-lab">UTC</span>
+          <span class="clock-val" id="clk-utc">--:--:--</span>
+        </div>
+        <div class="clock" data-clock="local">
+          <span class="clock-lab" id="clk-apt-lab">LOCAL</span>
+          <span class="clock-val" id="clk-apt">--:--:--</span>
+        </div>
+        <div class="clock" data-clock="ct">
+          <span class="clock-lab" id="clk-ct-lab">CT</span>
+          <span class="clock-val" id="clk-ct">--:--:--</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ident">
+      <button type="button" class="airport-btn" id="btn-airport" aria-haspopup="dialog" aria-controls="dlg-airport" title="Change airport">
+        <span class="iata flap-target" id="apt-iata">---</span>
+        <span class="apt-meta">
+          <span class="apt-name" id="apt-name">SELECT AIRPORT</span>
+          <span class="apt-loc" id="apt-loc"></span>
+        </span>
+        <span class="apt-chev">CHG</span>
+      </button>
+      <div class="coords" id="apt-coords">—</div>
+    </div>
+
+    <div class="toolbar">
+      <div class="status-line" id="route-line">LOCATING…</div>
+      <div class="tools">
+        <button type="button" class="tool" id="btn-geo" title="Use closest airport">NEAREST</button>
+        <button type="button" class="tool" id="btn-loc" title="Set your starting location">LOCATION</button>
+        <button type="button" class="tool" id="btn-late" aria-pressed="false" title="Show flights you cannot make">TOO LATE</button>
+        <button type="button" class="tool" id="btn-settings" title="Buffers and arrive-before times">SET</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="board" class="board">
+    <div class="board-head" aria-hidden="true">
+      <span class="c-time">TIME</span>
+      <span class="c-est">EST</span>
+      <span class="c-flight">FLIGHT</span>
+      <span class="c-dest">DESTINATION</span>
+      <span class="c-gate">GATE</span>
+      <span class="c-leave">LEAVE BY</span>
+      <span class="c-status">STATUS</span>
+    </div>
+    <div id="rows" class="rows" role="table" aria-label="Departing flights"></div>
+  </main>
+
+  <footer class="ticker">
+    <span class="cursor" aria-hidden="true"></span>
+    <span id="footer-msg">SYSTEM READY</span>
+  </footer>
+
+  <dialog id="dlg-airport" class="dlg">
+    <form method="dialog" class="dlg-frame" id="form-airport">
+      <header class="dlg-head">
+        <span>SELECT AIRPORT</span>
+        <button type="submit" class="tool" value="close">CLOSE</button>
+      </header>
+      <label class="sr-only" for="q-airport">Search airports</label>
+      <input id="q-airport" type="search" autocomplete="off" spellcheck="false" placeholder="CODE, CITY, OR NAME" enterkeyhint="search">
+      <p class="dlg-hint" id="airport-hint">Type an IATA code or city. Or use NEAREST from the board.</p>
+      <div id="airport-results" class="results" role="listbox" aria-label="Airport matches"></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-loc" class="dlg">
+    <form method="dialog" class="dlg-frame" id="form-loc">
+      <header class="dlg-head">
+        <span>STARTING POSITION</span>
+        <button type="submit" class="tool" value="close">CLOSE</button>
+      </header>
+      <p class="dlg-hint">Used to estimate driving time to the terminal. Leave-by times depend on it.</p>
+      <div class="btn-row">
+        <button type="button" class="tool" id="btn-geo-2">USE BROWSER LOCATION</button>
+      </div>
+      <label class="field">
+        <span>CITY OR PLACE</span>
+        <input id="q-place" type="text" autocomplete="off" spellcheck="false" placeholder="MINNEAPOLIS, MN">
+      </label>
+      <div class="btn-row">
+        <button type="button" class="tool" id="btn-geocode">LOOK UP</button>
+      </div>
+      <div id="place-results" class="results"></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-settings" class="dlg">
+    <form method="dialog" class="dlg-frame" id="form-settings">
+      <header class="dlg-head">
+        <span>BOARD SETTINGS</span>
+        <button type="submit" class="tool" value="close">CLOSE</button>
+      </header>
+      <p class="dlg-hint">Leave-by is departure time, minus arrive-before, minus the park / inside buffer, minus driving time. If you are already at the airport, lower the arrive-before times.</p>
+      <label class="field">
+        <span>PARK / INSIDE BUFFER (MIN)</span>
+        <input id="set-buffer" type="number" min="0" max="180" step="1">
+      </label>
+      <label class="field">
+        <span>ARRIVE-BEFORE, DOMESTIC (MIN)</span>
+        <input id="set-dom" type="number" min="0" max="360" step="5">
+      </label>
+      <label class="field">
+        <span>ARRIVE-BEFORE, INTERNATIONAL (MIN)</span>
+        <input id="set-intl" type="number" min="0" max="480" step="5">
+      </label>
+      <label class="check">
+        <input id="set-late" type="checkbox">
+        <span>SHOW FLIGHTS I CANNOT MAKE (GREYED)</span>
+      </label>
+      <div class="btn-row">
+        <button type="button" class="tool" id="btn-reset">RESET DEFAULTS</button>
+      </div>
+    </form>
+  </dialog>
+
+  <noscript>
+    <p class="noscript">This board needs JavaScript to load live departures.</p>
+  </noscript>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
