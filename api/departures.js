@@ -267,14 +267,13 @@ function isUseful(f, now = Date.now()) {
   return t >= now - 45 * 60 * 1000;
 }
 
-const MAX_PAGES = 3;
-
-async function fetchAirLabsPage(iata, offset) {
+// The free key's first page can set request.has_more, but offset=50 returned
+// 0 rows, so extra pages only burn quota. One query per cache fill.
+async function fetchAirLabsPage(iata) {
   const url = new URL("https://airlabs.co/api/v9/schedules");
   url.searchParams.set("dep_iata", iata);
   url.searchParams.set("api_key", KEY);
   url.searchParams.set("limit", "50");
-  if (offset) url.searchParams.set("offset", String(offset));
   const r = await fetch(url, {
     headers: { Accept: "application/json", "User-Agent": "fly-departures/1.0 (https://github.com/submarinecode/fly)" },
     signal: AbortSignal.timeout(8000),
@@ -457,35 +456,23 @@ export default async function handler(req, res) {
   try {
     const seen = new Set();
     const flights = [];
-    const pageSizes = [];
-    let hasMore = false;
-    let pages = 0;
     const now = Date.now();
 
-    for (let offset = 0; pages < MAX_PAGES; offset += 50) {
-      if (pages > 0 && getQuota().remaining <= QUOTA_RESERVE) break;
-      const { r, body } = await fetchAirLabsPage(iata, offset);
-      pages += 1;
-      const err = airLabsError(r, body);
-      if (err) {
-        if (flights.length) break;
-        return json(res, err.status, err.body, err.cache);
-      }
-      const rows = Array.isArray(body?.response) ? body.response : [];
-      pageSizes.push(rows.length);
-      hasMore = Boolean(body?.request?.has_more);
-      for (const row of rows) {
-        const mapped = mapRow(row, timeZone);
-        if (!mapped) continue;
-        const key = `${mapped.flight}|${mapped.scheduled || mapped.scheduledLocal || ""}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        flights.push(mapped);
-      }
-      const upcoming = flights.filter((f) => departMillis(f) >= now).length;
-      // Only spend extra pages when the first page had no upcoming flights.
-      // At most 2 additional queries (3 total) while has_more is true.
-      if (!hasMore || upcoming > 0 || pages >= MAX_PAGES) break;
+    const { r, body } = await fetchAirLabsPage(iata);
+    const err = airLabsError(r, body);
+    if (err) {
+      return json(res, err.status, err.body, err.cache);
+    }
+    const rows = Array.isArray(body?.response) ? body.response : [];
+    const hasMore = Boolean(body?.request?.has_more);
+    const pages = 1;
+    for (const row of rows) {
+      const mapped = mapRow(row, timeZone);
+      if (!mapped) continue;
+      const key = `${mapped.flight}|${mapped.scheduled || mapped.scheduledLocal || ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      flights.push(mapped);
     }
 
     flights.sort((a, b) => departMillis(a) - departMillis(b));
@@ -505,10 +492,9 @@ export default async function handler(req, res) {
       airport: iata,
       flights: shown,
       truncated: hasMore,
-      horizon: "AirLabs looks about 10 hours ahead. At most three pages are fetched, then cached for 60 minutes.",
+      horizon: "AirLabs looks about 10 hours ahead. One 50-result page is fetched per airport, then cached for 60 minutes.",
       count: shown.length,
       pages,
-      pageSizes,
       collected: flights.length,
       missingTime: flights.filter((f) => !departMillis(f)).length,
       notice,
