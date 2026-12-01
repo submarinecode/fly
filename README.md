@@ -17,7 +17,7 @@ The board uses [Departure Mono](https://departuremono.com/) by Helena Zhang, a p
 
 Departures come from the [AirLabs Schedules API](https://airlabs.co/docs/schedules). The free plan allows 1,000 queries a month, returns at most 50 flights, and looks about 10 hours ahead.
 
-Live results are cached for 30 minutes per airport (in-memory on a warm serverless instance, plus the CDN). AirLabs is called only when someone views an airport and that cache is stale. The status line shows remaining monthly queries (best-effort count for the current instance) and cache age. The browser refreshes the board every 30 minutes, not on a short poll.
+Live results are cached for 60 minutes per airport (in-memory on a warm serverless instance, plus the CDN). AirLabs is called only when someone views an airport and that cache is stale. The status line shows remaining monthly queries (best-effort count for the current instance) and cache age. The browser refreshes the board every 60 minutes, not on a short poll.
 
 If the remaining budget is down to 20 queries or fewer, the board falls back to labeled example data (or the last cached live board, if one is still in memory) and explains why. The EXAMPLE DATA banner appears only in that demo mode.
 

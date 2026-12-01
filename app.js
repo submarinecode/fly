@@ -801,7 +801,7 @@ async function init() {
   }, 1000);
   window.setInterval(() => {
     if (state.airport) loadFlights();
-  }, 30 * 60 * 1000);
+  }, 60 * 60 * 1000);
 
   try {
     await loadDataFiles();

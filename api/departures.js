@@ -2,8 +2,9 @@
 // about 10 hours ahead). Key is FLY_API_KEY or AIRLABS_API_KEY.
 // When no key is set, or the 1,000-query monthly budget is nearly gone,
 // return clearly labeled EXAMPLE / DEMO rows. Never present those as live.
-// Live AirLabs results are cached 30 minutes per airport (in-memory best-effort
-// plus CDN). AirLabs is called only on a cache miss for an airport someone views.
+// Live AirLabs results are cached 60 minutes per airport (in-memory best-effort
+// plus CDN). A 30-minute TTL would exceed the 1,000-query month if the board
+// stays open. AirLabs is called only on a cache miss for an airport someone views.
 
 const KEY = process.env.FLY_API_KEY || process.env.AIRLABS_API_KEY || "";
 const IATA = /^[A-Z]{3}$/;
@@ -155,7 +156,7 @@ function demoFlights(originIata, originCc) {
 
 
 
-const CACHE_TTL_SEC = 30 * 60;
+const CACHE_TTL_SEC = 60 * 60;
 const QUOTA_LIMIT = 1000;
 const QUOTA_RESERVE = 20;
 
@@ -217,14 +218,98 @@ function demoPayload(iata, originCc, notice) {
 }
 
 function json(res, status, body, cacheSeconds) {
+  // Avoid res.json(), which can overwrite Cache-Control with a bare "public".
+  const payload = JSON.stringify(body);
+  res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader(
     "Cache-Control",
     status === 200
-      ? `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${cacheSeconds * 2}`
-      : "public, s-maxage=30",
+      ? `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${Math.max(cacheSeconds, 60)}`
+      : "public, s-maxage=30, must-revalidate",
   );
-  res.status(status).json(body);
+  res.end(payload);
+}
+
+function mapRow(row) {
+  const flight = String(row.flight_iata || `${row.airline_iata || ""}${row.flight_number || ""}` || "").toUpperCase().trim();
+  if (!flight) return null;
+  const scheduled = toIso(row.dep_time_ts, row.dep_time_utc);
+  const estimated = toIso(row.dep_estimated_ts, row.dep_estimated_utc);
+  const actual = toIso(row.dep_actual_ts, row.dep_actual_utc);
+  return {
+    flight,
+    airlineIata: String(row.airline_iata || "").toUpperCase() || null,
+    destIata: String(row.arr_iata || "").toUpperCase() || null,
+    scheduled,
+    estimated,
+    actual,
+    scheduledLocal: row.dep_time || null,
+    estimatedLocal: row.dep_estimated || null,
+    gate: row.dep_gate ? String(row.dep_gate).trim() : null,
+    terminal: row.dep_terminal ? String(row.dep_terminal).trim() : null,
+    status: mapStatus(row, scheduled, estimated),
+    delayMin: Number.isFinite(Number(row.delayed)) ? Number(row.delayed) : null,
+    rawStatus: row.status || null,
+  };
+}
+
+function departMillis(f) {
+  return Date.parse(f.estimated || f.scheduled || f.actual || 0) || 0;
+}
+
+function isUseful(f, now = Date.now()) {
+  const t = departMillis(f);
+  if (!t) return false;
+  // Keep upcoming flights and those that left in the last 45 minutes.
+  return t >= now - 45 * 60 * 1000;
+}
+
+const MAX_PAGES = 3;
+
+async function fetchAirLabsPage(iata, offset) {
+  const url = new URL("https://airlabs.co/api/v9/schedules");
+  url.searchParams.set("dep_iata", iata);
+  url.searchParams.set("api_key", KEY);
+  url.searchParams.set("limit", "50");
+  if (offset) url.searchParams.set("offset", String(offset));
+  const r = await fetch(url, {
+    headers: { Accept: "application/json", "User-Agent": "fly-departures/1.0 (https://github.com/submarinecode/fly)" },
+    signal: AbortSignal.timeout(8000),
+  });
+  const body = await r.json().catch(() => null);
+  recordQuery();
+  return { r, body };
+}
+
+function airLabsError(r, body) {
+  if (body?.error) {
+    const msg = body.error.message || body.error.code || "AirLabs error";
+    const code = String(body.error.code || r.status);
+    const unauthorized = /auth|key|forbidden|permission/i.test(String(msg) + code) || r.status === 401 || r.status === 403;
+    const limited = /limit|quota|rate/i.test(String(msg) + code) || r.status === 429;
+    return {
+      status: limited ? 429 : 502,
+      body: {
+        error: limited
+          ? "AirLabs rate limit or monthly quota was hit. The board will retry after the cache window."
+          : unauthorized
+            ? "AirLabs rejected the API key. Check FLY_API_KEY in the Vercel project."
+            : `AirLabs error: ${msg}`,
+        code: limited ? "RATE_LIMIT" : unauthorized ? "BAD_KEY" : "UPSTREAM",
+        source: "AirLabs",
+      },
+      cache: limited ? 120 : 30,
+    };
+  }
+  if (!r.ok) {
+    return {
+      status: 502,
+      body: { error: `AirLabs responded ${r.status}`, code: r.status === 429 ? "RATE_LIMIT" : "UPSTREAM", source: "AirLabs" },
+      cache: r.status === 429 ? 120 : 30,
+    };
+  }
+  return null;
 }
 
 function toIso(ts, utcString) {
@@ -300,86 +385,37 @@ export default async function handler(req, res) {
     return json(res, 200, decorate(demoPayload(iata, originCc, notice)), 60);
   }
 
-  const url = new URL("https://airlabs.co/api/v9/schedules");
-  url.searchParams.set("dep_iata", iata);
-  url.searchParams.set("api_key", KEY);
-  url.searchParams.set("limit", "50");
-
   try {
-    const r = await fetch(url, {
-      headers: { Accept: "application/json", "User-Agent": "fly-departures/1.0 (https://github.com/submarinecode/fly)" },
-      signal: AbortSignal.timeout(8000),
-    });
-    const body = await r.json().catch(() => null);
-
-    if (body?.error) {
-      const msg = body.error.message || body.error.code || "AirLabs error";
-      const code = String(body.error.code || r.status);
-      const unauthorized = /auth|key|forbidden|permission/i.test(String(msg) + code) || r.status === 401 || r.status === 403;
-      const limited = /limit|quota|rate/i.test(String(msg) + code) || r.status === 429;
-      return json(
-        res,
-        limited ? 429 : unauthorized ? 502 : 502,
-        {
-          error: limited
-            ? "AirLabs rate limit or monthly quota was hit. The board will retry after the cache window."
-            : unauthorized
-              ? "AirLabs rejected the API key. Check FLY_API_KEY in the Vercel project."
-              : `AirLabs error: ${msg}`,
-          code: limited ? "RATE_LIMIT" : unauthorized ? "BAD_KEY" : "UPSTREAM",
-          source: "AirLabs",
-        },
-        limited ? 120 : 30,
-      );
-    }
-
-    if (!r.ok) {
-      return json(
-        res,
-        502,
-        { error: `AirLabs responded ${r.status}`, code: r.status === 429 ? "RATE_LIMIT" : "UPSTREAM", source: "AirLabs" },
-        r.status === 429 ? 120 : 30,
-      );
-    }
-
-    const rows = Array.isArray(body?.response) ? body.response : [];
     const seen = new Set();
     const flights = [];
-    for (const row of rows) {
-      const flight = String(row.flight_iata || `${row.airline_iata || ""}${row.flight_number || ""}` || "").toUpperCase().trim();
-      if (!flight) continue;
-      const scheduled = toIso(row.dep_time_ts, row.dep_time_utc);
-      const estimated = toIso(row.dep_estimated_ts, row.dep_estimated_utc);
-      const actual = toIso(row.dep_actual_ts, row.dep_actual_utc);
-      const key = `${flight}|${scheduled || row.dep_time || ""}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      flights.push({
-        flight,
-        airlineIata: String(row.airline_iata || "").toUpperCase() || null,
-        destIata: String(row.arr_iata || "").toUpperCase() || null,
-        scheduled,
-        estimated,
-        actual,
-        // Airport-local wall times as AirLabs sent them, for display if TZ conversion fails.
-        scheduledLocal: row.dep_time || null,
-        estimatedLocal: row.dep_estimated || null,
-        gate: row.dep_gate ? String(row.dep_gate).trim() : null,
-        terminal: row.dep_terminal ? String(row.dep_terminal).trim() : null,
-        status: mapStatus(row, scheduled, estimated),
-        delayMin: Number.isFinite(Number(row.delayed)) ? Number(row.delayed) : null,
-        rawStatus: row.status || null,
-      });
+    let hasMore = false;
+    let pages = 0;
+    const now = Date.now();
+
+    for (let offset = 0; pages < MAX_PAGES; offset += 50) {
+      if (pages > 0 && getQuota().remaining <= QUOTA_RESERVE) break;
+      const { r, body } = await fetchAirLabsPage(iata, offset);
+      pages += 1;
+      const err = airLabsError(r, body);
+      if (err) {
+        if (flights.length) break;
+        return json(res, err.status, err.body, err.cache);
+      }
+      const rows = Array.isArray(body?.response) ? body.response : [];
+      hasMore = Boolean(body?.request?.has_more);
+      for (const row of rows) {
+        const mapped = mapRow(row);
+        if (!mapped) continue;
+        const key = `${mapped.flight}|${mapped.scheduled || ""}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (isUseful(mapped, now)) flights.push(mapped);
+      }
+      const upcoming = flights.filter((f) => departMillis(f) >= now).length;
+      if (!hasMore || upcoming >= 15) break;
     }
 
-    flights.sort((a, b) => {
-      const ta = Date.parse(a.estimated || a.scheduled || 0) || 0;
-      const tb = Date.parse(b.estimated || b.scheduled || 0) || 0;
-      return ta - tb;
-    });
-
-    const hasMore = Boolean(body?.request?.has_more);
-    recordQuery();
+    flights.sort((a, b) => departMillis(a) - departMillis(b));
     const storedAt = Date.now();
     const payload = {
       source: "AirLabs",
@@ -387,9 +423,10 @@ export default async function handler(req, res) {
       fetched: new Date(storedAt).toISOString(),
       airport: iata,
       flights,
-      truncated: hasMore || rows.length >= 50,
-      horizon: "AirLabs returns about the next 10 hours, 50 flights on the free plan.",
+      truncated: hasMore,
+      horizon: "AirLabs looks about 10 hours ahead. Already-departed flights older than 45 minutes are omitted. At most three pages are fetched, then cached for 60 minutes.",
       count: flights.length,
+      pages,
       notice: null,
     };
     flightCache.set(iata, { payload, storedAt });
