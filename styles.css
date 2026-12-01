@@ -235,6 +235,23 @@ input:focus-visible {
   color: var(--amber);
 }
 
+.demo-banner {
+  display: none;
+  margin: 12px calc(0px - var(--pad)) -10px;
+  background: #2a2314;
+  border-top: 1px solid var(--amber-dim);
+  border-bottom: 1px solid var(--amber-dim);
+  color: var(--amber);
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  text-align: center;
+  padding: 8px var(--pad);
+}
+.demo-banner.is-on {
+  display: block;
+}
+
+
 .board {
   flex: 1;
   padding: 8px var(--pad) 48px;

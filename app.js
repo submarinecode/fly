@@ -18,7 +18,7 @@ const state = {
   origin: null, // { lat, lon, label, source }
   travel: null, // { available, durationSec, distanceM, error, source }
   flights: [],
-  meta: { source: null, fetched: null, truncated: false, error: null, code: null, setup: null, horizon: null },
+  meta: { source: null, fetched: null, truncated: false, error: null, code: null, setup: null, horizon: null, demo: false, notice: null },
   settings: { ...DEFAULTS },
   loading: { airports: true, flights: false, travel: false, geo: false },
   tick: 0,
@@ -320,7 +320,8 @@ async function loadFlights() {
   state.loading.flights = true;
   renderFooter();
   try {
-    const r = await fetch(`/api/departures?iata=${encodeURIComponent(iata)}`);
+    const cc = state.airport.cc ? `&cc=${encodeURIComponent(state.airport.cc)}` : "";
+    const r = await fetch(`/api/departures?iata=${encodeURIComponent(iata)}${cc}`);
     const body = await r.json().catch(() => ({}));
     if (state.airport?.iata !== iata) return;
     if (!r.ok) {
@@ -333,6 +334,8 @@ async function loadFlights() {
         code: body.code || "UPSTREAM",
         setup: body.setup || null,
         horizon: null,
+        demo: false,
+        notice: null,
       };
     } else {
       state.flights = Array.isArray(body.flights) ? body.flights : [];
@@ -344,6 +347,8 @@ async function loadFlights() {
         code: null,
         setup: null,
         horizon: body.horizon || null,
+        demo: Boolean(body.demo) || String(body.source || "").toLowerCase() === "demo",
+        notice: body.notice || null,
       };
     }
   } catch (e) {
@@ -356,9 +361,12 @@ async function loadFlights() {
       code: "NETWORK",
       setup: null,
       horizon: null,
+      demo: false,
+      notice: null,
     };
   } finally {
     state.loading.flights = false;
+    renderHeader();
     renderBoard(true);
     renderFooter();
   }
@@ -585,6 +593,13 @@ function renderHeader() {
   $("#route-line").textContent = bits.join("  ·  ");
   $("#route-line").title = state.travel?.error || state.travel?.note || "";
   $("#btn-late").setAttribute("aria-pressed", String(state.settings.showLate));
+  const banner = $("#demo-banner");
+  if (banner) {
+    const on = Boolean(state.meta.demo);
+    banner.hidden = !on;
+    banner.classList.toggle("is-on", on);
+    document.body.classList.toggle("is-demo", on);
+  }
   renderClocks();
 }
 
@@ -678,7 +693,9 @@ function renderBoard(animate = false) {
 
 function renderFooter() {
   const bits = [];
-  bits.push(state.meta.source ? `SRC ${state.meta.source.toUpperCase()}` : "SRC —");
+  if (state.meta.demo) bits.push("SRC DEMO");
+  else bits.push(state.meta.source ? `SRC ${state.meta.source.toUpperCase()}` : "SRC —");
+  if (state.meta.demo) bits.push("EXAMPLE DATA");
   if (state.loading.flights) bits.push("REFRESHING BOARD");
   else if (state.meta.fetched) bits.push(`FETCH ${formatTime(new Date(state.meta.fetched), "UTC", false)}Z`);
   if (state.meta.truncated) bits.push("TRUNCATED 50 / FREE TIER");
@@ -689,7 +706,7 @@ function renderFooter() {
   if (visible) bits.push(`${visible} SHOWN`);
   if (hidden) bits.push(`${hidden} TOO LATE HIDDEN`);
   if (state.meta.error) bits.push("ERR");
-  bits.push("CACHE 5M");
+  bits.push(state.meta.demo ? "CACHE 1M" : "CACHE 5M");
   $("#footer-msg").textContent = bits.join("  ·  ");
 }
 

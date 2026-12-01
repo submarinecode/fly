@@ -1,9 +1,157 @@
 // AirLabs Schedules API (free plan: 1,000 queries/month, 50 results,
 // about 10 hours ahead). Key is FLY_API_KEY or AIRLABS_API_KEY.
-// Never invent flights. Cache at the edge for 5 minutes to protect quota.
+// When no key is set, return clearly labeled EXAMPLE / DEMO rows so the
+// board can be used. Never present those rows as live data.
+// Cache live responses for 5 minutes to protect quota; demo for 60 seconds.
 
 const KEY = process.env.FLY_API_KEY || process.env.AIRLABS_API_KEY || "";
 const IATA = /^[A-Z]{3}$/;
+
+
+const HUBS = [
+  ["ATL","US"],["ORD","US"],["DFW","US"],["DEN","US"],["LAX","US"],["JFK","US"],["EWR","US"],["SFO","US"],
+  ["SEA","US"],["MIA","US"],["BOS","US"],["PHX","US"],["IAH","US"],["MSP","US"],["DTW","US"],["PHL","US"],
+  ["CLT","US"],["LAS","US"],["MCO","US"],["SLC","US"],["DCA","US"],["BWI","US"],["SAN","US"],["TPA","US"],
+  ["PDX","US"],["AUS","US"],["RDU","US"],["STL","US"],["IND","US"],["MCI","US"],["CLE","US"],["PIT","US"],
+  ["BNA","US"],["CMH","US"],["MSN","US"],["DSM","US"],["OMA","US"],["FAR","US"],["GFK","US"],["DLH","US"],
+  ["YYZ","CA"],["YVR","CA"],["YUL","CA"],["YYC","CA"],["CUN","MX"],["MEX","MX"],["GDL","MX"],
+  ["LHR","GB"],["LGW","GB"],["MAN","GB"],["EDI","GB"],["GLA","GB"],["BHX","GB"],["BRS","GB"],
+  ["CDG","FR"],["ORY","FR"],["AMS","NL"],["FRA","DE"],["MUC","DE"],["DUS","DE"],["MAD","ES"],["BCN","ES"],
+  ["FCO","IT"],["MXP","IT"],["DUB","IE"],["ZRH","CH"],["GVA","CH"],["CPH","DK"],["ARN","SE"],["OSL","NO"],
+  ["HEL","FI"],["LIS","PT"],["VIE","AT"],["BRU","BE"],["WAW","PL"],
+  ["NRT","JP"],["HND","JP"],["ICN","KR"],["PVG","CN"],["HKG","HK"],["TPE","TW"],["SIN","SG"],["BKK","TH"],
+  ["DXB","AE"],["DOH","QA"],["AUH","AE"],["SYD","AU"],["MEL","AU"],["AKL","NZ"],["GRU","BR"],["GIG","BR"],
+  ["BOG","CO"],["LIM","PE"],["SCL","CL"],["EZE","AR"],
+];
+
+const CARRIERS = {
+  US: ["DL","UA","AA","WN","AS","B6","NK","SY","F9","HA"],
+  CA: ["AC","WS","PD"],
+  MX: ["AM","VB","Y4"],
+  GB: ["BA","VS","U2","LS"],
+  FR: ["AF","TO"],
+  NL: ["KL"],
+  DE: ["LH","EW"],
+  ES: ["IB","VY"],
+  IT: ["AZ"],
+  IE: ["EI","FR"],
+  CH: ["LX"],
+  JP: ["NH","JL"],
+  KR: ["KE","OZ"],
+  AE: ["EK","EY"],
+  QA: ["QR"],
+  SG: ["SQ"],
+  AU: ["QF","VA"],
+  BR: ["LA","G3"],
+  DEFAULT: ["DL","UA","AA","BA","AF","LH","KL","EK"],
+};
+
+const SLOTS = [
+  { min: -28, status: "departed", delay: 0, intl: false },
+  { min: 16, status: "boarding", delay: 0, intl: false },
+  { min: 38, status: "delayed", delay: 24, intl: false },
+  { min: 55, status: "on_time", delay: 0, intl: false },
+  { min: 78, status: "delayed", delay: 19, intl: true },
+  { min: 96, status: "on_time", delay: 0, intl: false },
+  { min: 118, status: "on_time", delay: 0, intl: false },
+  { min: 142, status: "delayed", delay: 27, intl: false },
+  { min: 168, status: "boarding", delay: 0, intl: false },
+  { min: 192, status: "on_time", delay: 0, intl: false },
+  { min: 214, status: "delayed", delay: 16, intl: true },
+  { min: 236, status: "on_time", delay: 0, intl: false },
+  { min: 258, status: "on_time", delay: 0, intl: true },
+  { min: 282, status: "delayed", delay: 33, intl: false },
+  { min: 308, status: "on_time", delay: 0, intl: false },
+  { min: 336, status: "on_time", delay: 0, intl: true },
+  { min: 368, status: "delayed", delay: 21, intl: false },
+  { min: 402, status: "on_time", delay: 0, intl: false },
+  { min: 434, status: "on_time", delay: 0, intl: true },
+  { min: 472, status: "delayed", delay: 14, intl: false },
+  { min: 512, status: "on_time", delay: 0, intl: false },
+  { min: 558, status: "on_time", delay: 0, intl: true },
+];
+
+const GATES = ["A2","A8","A12","B4","B9","B16","C3","C7","C14","D5","D11","E3","E8","F2","F6","F14","G4","G9","G16","H5"];
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function pick(rand, list) {
+  return list[Math.floor(rand() * list.length)];
+}
+
+function roundIso(date) {
+  const ms = 5 * 60 * 1000;
+  return new Date(Math.round(date.getTime() / ms) * ms).toISOString();
+}
+
+function demoFlights(originIata, originCc) {
+  const cc = String(originCc || "").toUpperCase() || "US";
+  const seed = hashStr(`${originIata}|${cc}|${Math.floor(Date.now() / 60000)}`);
+  const rand = mulberry32(seed);
+  const now = Date.now();
+  const domestic = HUBS.filter((h) => h[0] !== originIata && h[1] === cc);
+  const intl = HUBS.filter((h) => h[0] !== originIata && h[1] !== cc);
+  const used = new Set();
+  const flights = [];
+  const localCarriers = CARRIERS[cc] || CARRIERS.DEFAULT;
+  const intlCarriers = [...new Set([...localCarriers, ...CARRIERS.DEFAULT, "BA","AF","LH","KL","EK","QR"])];
+
+  for (let i = 0; i < SLOTS.length; i++) {
+    const slot = SLOTS[i];
+    const pool = (slot.intl ? intl : domestic).length ? (slot.intl ? intl : domestic) : (slot.intl ? intl : HUBS).filter((h) => h[0] !== originIata);
+    let dest = pick(rand, pool);
+    let guard = 0;
+    while (used.has(dest[0]) && guard++ < 30) dest = pick(rand, pool);
+    used.add(dest[0]);
+    const airline = pick(rand, slot.intl ? intlCarriers : localCarriers);
+    const num = 200 + Math.floor(rand() * 7600);
+    const delay = slot.delay || 0;
+    const estDate = new Date(now + slot.min * 60 * 1000);
+    const schedDate = new Date(estDate.getTime() - delay * 60 * 1000);
+    const scheduled = roundIso(schedDate);
+    const estimated = roundIso(estDate);
+    const actual = slot.status === "departed" ? roundIso(new Date(now - 8 * 60 * 1000)) : null;
+    flights.push({
+      flight: `${airline}${num}`,
+      airlineIata: airline,
+      destIata: dest[0],
+      scheduled,
+      estimated,
+      actual,
+      scheduledLocal: null,
+      estimatedLocal: null,
+      gate: slot.status === "cancelled" ? null : GATES[(hashStr(originIata + dest[0] + airline) + i) % GATES.length],
+      terminal: null,
+      status: slot.status,
+      delayMin: delay || null,
+      rawStatus: "demo",
+      demo: true,
+    });
+  }
+
+  flights.sort((a, b) => {
+    const ta = Date.parse(a.estimated || a.scheduled || 0) || 0;
+    const tb = Date.parse(b.estimated || b.scheduled || 0) || 0;
+    return ta - tb;
+  });
+  return flights;
+}
+
 
 function json(res, status, body, cacheSeconds) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -64,16 +212,23 @@ export default async function handler(req, res) {
   }
 
   if (!KEY) {
+    const originCc = String(req.query?.cc || "").trim().toUpperCase();
+    const flights = demoFlights(iata, originCc);
     return json(
       res,
-      503,
+      200,
       {
-        error: "No departure data source is configured.",
-        code: "NO_KEY",
-        source: "AirLabs",
-        setup: "Create a free AirLabs key at https://airlabs.co/signup (no card required) and add it to the Vercel project as FLY_API_KEY.",
+        source: "Demo",
+        demo: true,
+        fetched: new Date().toISOString(),
+        airport: iata,
+        flights,
+        truncated: false,
+        count: flights.length,
+        notice: "Example departures only. These are not live flights.",
+        horizon: "Demo rows are generated from the current time for the selected airport.",
       },
-      15,
+      60,
     );
   }
 
@@ -161,6 +316,7 @@ export default async function handler(req, res) {
       200,
       {
         source: "AirLabs",
+        demo: false,
         fetched: new Date().toISOString(),
         airport: iata,
         flights,
